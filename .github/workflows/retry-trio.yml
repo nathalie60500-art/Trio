@@ -1,0 +1,33 @@
+name: Auto Retry Trio
+on:
+  schedule:
+    - cron: "*/15 0-9 * * 1-5"   # Semaine : 01h00–10h59 (Paris, UTC+1)
+    - cron: "*/30 * * * 6,0"      # Week-end : toutes les 30 min
+  workflow_dispatch:
+
+jobs:
+  enable-and-retry:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: Réactiver et relancer le dernier run en échec
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          for wf in "3. Create Certificates" "4. Build Trio"; do
+            wf_id=$(gh api "repos/$REPO/actions/workflows" \
+              --jq ".workflows[] | select(.name==\"$wf\") | .id")
+
+            if [ -n "$wf_id" ]; then
+              gh api -X PUT "repos/$REPO/actions/workflows/$wf_id/enable" || true
+            fi
+
+            run_id=$(gh api "repos/$REPO/actions/runs?per_page=20" \
+              --jq ".workflow_runs[] | select(.name==\"$wf\" and .conclusion==\"failure\") | .id" | head -n 1)
+            if [ -n "$run_id" ]; then
+              echo "Relance de $wf (run $run_id)"
+              gh api -X POST "repos/$REPO/actions/runs/$run_id/rerun-failed-jobs" || true
+            fi
+          done
